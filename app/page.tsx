@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ConfigProvider, Modal, message } from "antd";
-import { ArrowDownUp, CircleHelp, MousePointerClick, RotateCcw, Share2, X } from "lucide-react";
+import { ArrowDownUp, CircleHelp, MoveHorizontal, MoveVertical, MousePointerClick, RotateCcw, Share2, X } from "lucide-react";
 import { motion, MotionConfig } from "motion/react";
-import { decodePair, distance, encodePair, format, type Pair, type Place, type Point } from "../lib/geo";
+import { decodePair, distance, distanceLabel, encodePair, format, perpendicularLegs, type Pair, type Place, type Point } from "../lib/geo";
 import { places } from "../lib/places";
+import { inCity } from "../lib/city";
 import PlaceInput from "./PlaceInput";
 import MapView from "./Map";
 
@@ -40,11 +41,22 @@ export default function Home() {
   const [a, b] = pair;
   const result = a && b ? format(distance(a, b)) : null;
   const resultText = result ? result.number + " " + result.unit : "";
+  const lengths = a && b ? perpendicularLegs(a, b) : null;
+  const legs = lengths && {
+    horizontal: distanceLabel(lengths.horizontal),
+    vertical: distanceLabel(lengths.vertical),
+  };
 
   useEffect(() => {
     const load = () => {
       const shared = decodePair(location.hash);
-      if (shared) setPair(shared);
+      if (!shared) return;
+      if (shared.some(point => point && !inCity(point))) {
+        history.replaceState(null, "", location.pathname + location.search);
+        notice.warning("Liên kết có điểm nằm ngoài TP.HCM.");
+        return;
+      }
+      setPair(shared);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") { setPick(null); setCandidate(null); setExpanded(false); }
@@ -56,7 +68,7 @@ export default function Home() {
       window.removeEventListener("hashchange", load);
       window.removeEventListener("keydown", escape);
     };
-  }, []);
+  }, [notice]);
 
   function update(next: Pair) {
     setPair(next);
@@ -66,6 +78,10 @@ export default function Home() {
   }
 
   function change(index: 0 | 1, place: Place | null) {
+    if (place && !inCity(place)) {
+      notice.warning("Vui lòng chọn địa điểm trong TP.HCM.");
+      return;
+    }
     update(index ? [a, place] : [place, b]);
   }
 
@@ -99,9 +115,14 @@ export default function Home() {
     <MotionConfig reducedMotion="user">
       {context}
       <main className="relative h-dvh w-full overflow-hidden">
-        <MapView pair={pair} result={resultText} panel={panel} expanded={expanded}
+        <MapView pair={pair} result={resultText} legs={legs} panel={panel} expanded={expanded}
           onExpand={() => setExpanded(!expanded)}
           onClick={point => {
+            if (!inCity(point)) {
+              setCandidate(null);
+              notice.warning({ key: "outside-city", content: "Vui lòng chọn điểm trong TP.HCM." });
+              return;
+            }
             if (pick !== null) choose(pick, point);
             else if (!a || !b) choose(!a ? 0 : 1, point);
             else setCandidate(point);
@@ -110,7 +131,8 @@ export default function Home() {
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.28 }}>
           <header className="flex items-center gap-3">
             <Plane logo />
-            <h1 className="flex-1">Khoản cách</h1>
+            <h1 className="flex-1">Khoảng cách</h1>
+            <span className="city-tag">TP.HCM</span>
             <button onClick={() => setHelp(true)} aria-label="Hướng dẫn" className="help"><CircleHelp size={21} /></button>
           </header>
           <div className="fields relative">
@@ -124,6 +146,10 @@ export default function Home() {
             <p className="relative">Khoảng cách đường chim bay</p>
             <motion.div key={resultText} className="number relative" initial={{ y: 5, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}>{result?.number ?? "—"} <span>{result?.unit || "km"}</span></motion.div>
+            <div className="legs" aria-label="Hai cạnh vuông góc">
+              <span><MoveHorizontal size={16} />Ngang <strong>{legs?.horizontal ?? "—"}</strong></span>
+              <span><MoveVertical size={16} />Dọc <strong>{legs?.vertical ?? "—"}</strong></span>
+            </div>
           </div>
           <div className="actions flex gap-3">
             <button className="share flex flex-1 items-center justify-center gap-2.5" disabled={!result} onClick={share}>
@@ -143,8 +169,11 @@ export default function Home() {
         </div>
         <Modal title="Đo khoảng cách đường chim bay" open={help} onCancel={() => setHelp(false)} footer={null} centered>
           <div className="space-y-3 py-3 text-slate-600">
+            <p>Chỉ chọn điểm trong địa giới TP.HCM hiện hành, gồm cả Bình Dương và Bà Rịa – Vũng Tàu cũ. Vùng ngoài thành phố được làm mờ.</p>
             <p>Nhập tên địa điểm và chọn một gợi ý cho mỗi ô. Bạn cũng có thể nhập tọa độ theo dạng vĩ độ, kinh độ hoặc nhấn trực tiếp trên bản đồ.</p>
             <p>Đường nối hai điểm A và B thể hiện khoảng cách ngắn nhất trên bề mặt Trái Đất theo mô hình hình cầu. Quãng đường đi thực tế có thể dài hơn.</p>
+            <p>Hai cạnh xanh ngọc minh họa góc vuông tại C. Từ A, đi ngang theo vĩ tuyến đến C rồi đi dọc theo kinh tuyến đến B. Đây là hình minh họa, không phải lộ trình giao thông.</p>
+            <p>Với hai điểm gần nhau, có thể dùng định lý Pythagore để ước tính độ dài AB. Ứng dụng tính AB trực tiếp theo độ cong Trái Đất.</p>
             <p>Nhấn Chia sẻ để sao chép liên kết chứa tên và tọa độ của cả hai điểm.</p>
             <p className="text-xs">Tìm kiếm qua Photon · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors</p>
           </div>

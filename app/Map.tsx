@@ -3,9 +3,13 @@ import { Crosshair, Maximize, Minimize, Minus, Plus, Ruler } from "lucide-react"
 import type { Map as LeafletMap } from "leaflet";
 import { fit, route, screen, type View } from "../lib/frame";
 import type { Pair, Point } from "../lib/geo";
+import { cityBox, cityRing, inCity } from "../lib/city";
+
+const [west, south, east, north] = cityBox;
 
 type Props = {
   pair: Pair;
+  legs: { horizontal: string; vertical: string } | null;
   panel: RefObject<HTMLElement | null>;
   result: string;
   expanded: boolean;
@@ -26,7 +30,47 @@ function Pin({ end = false, label, above }: { end?: boolean; label: string; abov
   </div>;
 }
 
-export default function MapView({ pair, result, panel, onClick, expanded, onExpand }: Props) {
+type Pixel = { x: number; y: number };
+
+function RightAngle({ start, end, legs }: {
+  start: Pixel;
+  end: Pixel;
+  legs: NonNullable<Props["legs"]>;
+}) {
+  // Use the same projected world copy as the blue arc when crossing ±180°.
+  const width = Math.abs(end.x - start.x);
+  const height = Math.abs(end.y - start.y);
+  if (width < 1 || height < 1) return null;
+  const dx = Math.sign(start.x - end.x);
+  const dy = Math.sign(end.y - start.y);
+  const path = `M ${start.x} ${start.y} H ${end.x} V ${end.y}`;
+  const size = Math.min(19, width / 4, height / 4);
+  const showCorner = size >= 7;
+  return <>
+    <svg className="right-angle absolute inset-0 size-full" aria-hidden="true">
+      <g fill="none" strokeLinejoin="round" strokeLinecap="round">
+        <path d={path} stroke="white" strokeWidth="7" />
+        <path d={path} stroke="currentColor" strokeWidth="3" />
+      </g>
+      {showCorner && <g transform={`translate(${end.x} ${start.y})`}>
+        <rect x={dx < 0 ? -size : 0} y={dy < 0 ? -size : 0} width={size} height={size}
+          fill="#ccfbf1" stroke="currentColor" strokeWidth="2.5" />
+        <circle r="5" fill="currentColor" stroke="white" strokeWidth="2" />
+        {width >= 150 && height >= 135 && <text x={dx * 37} y={dy * (width < 205 ? 32 : 16)}
+          textAnchor="middle" dominantBaseline="central" fill="currentColor"
+          stroke="white" strokeWidth="4" paintOrder="stroke">90°</text>}
+      </g>}
+    </svg>
+    {width >= 158 && height >= 100 &&
+      <span className="leg-label" style={{ left: (start.x + end.x) / 2, top: start.y }}>{legs.horizontal}</span>}
+    {height >= 165 && width >= 180 &&
+      <span className="leg-label" style={{ left: end.x, top: (start.y + end.y) / 2 }}>{legs.vertical}</span>}
+    {width >= 65 && height >= 85 &&
+      <span className="corner-label" style={{ left: end.x - dx * 15, top: start.y - dy * 15 }}>C</span>}
+  </>;
+}
+
+export default function MapView({ pair, result, legs, panel, onClick, expanded, onExpand }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const [view, setView] = useState<View & { width: number; height: number }>();
@@ -36,10 +80,21 @@ export default function MapView({ pair, result, panel, onClick, expanded, onExpa
   const click = useEffectEvent(onClick);
 
   function centerMap() {
-    if (!root.current || !panel.current) return;
+    const map = mapRef.current;
+    if (!map || !root.current || !panel.current) return;
     const { center, zoom } = fit(points, root.current.clientWidth, root.current.clientHeight,
       panel.current.getBoundingClientRect());
-    mapRef.current?.setView(center, zoom, { animate: false });
+    // Allow enough room for long measurements to Côn Đảo, including the panel offset.
+    map.setMinZoom(Math.min(8, zoom));
+    const half = map.getSize().divideBy(2);
+    const target = map.project(center, zoom);
+    const nw = map.unproject(target.subtract(half), zoom);
+    const se = map.unproject(target.add(half), zoom);
+    map.setMaxBounds([
+      [Math.min(south, se.lat), Math.min(west, nw.lng)],
+      [Math.max(north, nw.lat), Math.max(east, se.lng)],
+    ]);
+    map.setView(center, zoom, { animate: false });
   }
   const recenter = useEffectEvent(centerMap);
   useEffect(() => {
@@ -58,11 +113,18 @@ export default function MapView({ pair, result, panel, onClick, expanded, onExpa
       if (disposed) return;
       const map = L.map(container, {
         zoomControl: false, zoomSnap: 0, zoomAnimation: false, minZoom: 1, maxZoom: 19,
-        attributionControl: false, worldCopyJump: true,
+        attributionControl: false, maxBoundsViscosity: 1,
       });
       mapRef.current = map;
       const url = process.env.NEXT_PUBLIC_OSM_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-      const layer = L.tileLayer(url, { maxZoom: 19 }).addTo(map);
+      const bounds = L.latLngBounds([south, west], [north, east]);
+      const layer = L.tileLayer(url, { maxZoom: 19, bounds, noWrap: true }).addTo(map);
+      L.polygon([[[85, -180], [85, 180], [-85, 180], [-85, -180]], cityRing], {
+        interactive: false, stroke: false, fillColor: "#e9edf2", fillOpacity: 0.88, fillRule: "evenodd",
+      }).addTo(map);
+      L.polyline(cityRing, {
+        interactive: false, color: "#265dff", weight: 2, dashArray: "6 5", opacity: 0.8,
+      }).addTo(map);
       let failed = 0;
       layer.on("tileerror", () => { if (++failed === 4) setFailure(true); });
       layer.on("tileload", () => { failed = 0; });
@@ -70,6 +132,22 @@ export default function MapView({ pair, result, panel, onClick, expanded, onExpa
         center: map.getCenter(), zoom: map.getZoom(),
         width: container.clientWidth, height: container.clientHeight,
       }));
+      // The rectangular pan limits also contain neighbouring provinces. Keep
+      // the last usable view if a drag or zoom takes the whole city off screen.
+      let lastView: View | undefined;
+      map.on("moveend", () => {
+        const center = map.getCenter();
+        const area = map.getBounds();
+        if (inCity(center) || [area.getNorthWest(), area.getNorthEast(),
+          area.getSouthWest(), area.getSouthEast()].some(inCity) ||
+          cityRing.some(point => area.contains(point))) {
+          lastView = { center, zoom: map.getZoom() };
+        } else if (lastView) {
+          const previous = lastView;
+          lastView = undefined;
+          map.setView(previous.center, previous.zoom, { animate: false });
+        }
+      });
       map.on("click", event => click(event.latlng.wrap()));
       recenter();
       observer.observe(container);
@@ -95,6 +173,7 @@ export default function MapView({ pair, result, panel, onClick, expanded, onExpa
     <a className="credit" href="https://www.openstreetmap.org/copyright"
       target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
     <div className="overlay absolute inset-0 pointer-events-none">
+      {legs && start && end && <RightAngle start={start} end={end} legs={legs} />}
       {result && separation > 1 && <svg className="absolute inset-0 size-full" aria-hidden="true">
         <polyline points={line} fill="none" stroke="white" strokeWidth={7} strokeLinecap="round" opacity={0.9} />
         <polyline points={line} fill="none" stroke="#215bfa" strokeDasharray="10 9" strokeLinecap="round" strokeWidth={4} />

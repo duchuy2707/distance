@@ -3,6 +3,7 @@ import { LoaderCircle, MapPin, MousePointer2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { coordinates, normalize, places, search } from "../lib/places";
 import type { Place } from "../lib/geo";
+import { inCity } from "../lib/city";
 
 type Props = {
   index: 0 | 1;
@@ -17,6 +18,7 @@ export default function PlaceInput({ index, value, onChange, onPick }: Props) {
   const [remote, setRemote] = useState<{ query: string; items: Place[]; error?: boolean }>();
   const query = draft?.trim() ?? "";
   const point = coordinates(query);
+  const outside = point && !inCity(point);
   const lookup = !point && query.length >= 3 ? query : "";
   useEffect(() => {
     if (!lookup) return;
@@ -35,7 +37,7 @@ export default function PlaceInput({ index, value, onChange, onPick }: Props) {
   const current = lookup && remote?.query === lookup ? remote : undefined;
   const loading = lookup && !current;
   const local = places.filter(p => normalize(p.name).includes(normalize(query)));
-  const options: Place[] = point ? [point] : [...local, ...(current?.items ?? [])]
+  const options: Place[] = outside ? [] : point ? [point] : [...local, ...(current?.items ?? [])]
     .filter((p, i, all) => all.findIndex(other => p.lat === other.lat && p.lng === other.lng) === i)
     .slice(0, query ? 7 : 5);
 
@@ -50,7 +52,7 @@ export default function PlaceInput({ index, value, onChange, onPick }: Props) {
           styles={{ root: { outline: "none" }, content: { marginInlineEnd: 0 } }}
           defaultActiveFirstOption={Boolean(query && options.length)}
           classNames={{ popup: { root: "suggestions" } }}
-          placeholder="Tìm kiếm địa điểm"
+          placeholder="Tìm trong TP.HCM"
           variant="borderless"
           value={draft ?? value?.name ?? ""}
           onChange={setDraft}
@@ -76,8 +78,9 @@ export default function PlaceInput({ index, value, onChange, onPick }: Props) {
             })),
             ...(!options.length ? [{
               value: "status", disabled: true,
-              label: loading ? "Đang tìm kiếm…" : current?.error ? "Không kết nối được dịch vụ tìm kiếm" :
-                query.length < 3 ? "Nhập từ 3 ký tự để tìm thêm" : "Không tìm thấy địa điểm",
+              label: outside ? "Tọa độ nằm ngoài TP.HCM" :
+                loading ? "Đang tìm kiếm…" : current?.error ? "Không kết nối được dịch vụ tìm kiếm" :
+                query.length < 3 ? "Nhập từ 3 ký tự để tìm thêm" : "Không tìm thấy trong TP.HCM",
             }] : []),
             { value: "pick", label: <span className="flex items-center gap-3 font-semibold text-blue-600">
               <MousePointer2 size={17} />Chọn trên bản đồ</span> },

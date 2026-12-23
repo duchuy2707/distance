@@ -10,14 +10,18 @@ export function fit(points: ReturnType<typeof route>, width: number, height: num
   const mobile = width <= 740 && (width < 570 || height > 480);
   const left = mobile ? 0 : panel.right;
   const top = mobile ? panel.bottom : 0;
-  const roomX = width - left;
+  // On phones the map controls occupy a 51 px strip on the right.
+  const right = mobile ? 52 : 0;
+  const roomX = width - left - right;
   const roomY = height - top;
+  const spanX = mobile ? roomX - width * 0.31 - 12 : roomX * 0.66;
+  const spanY = mobile ? Math.min(roomY * 0.58, roomY - 155) : Math.min(roomY * 0.56, roomY - 190);
   const xs = points.map(p => p.x), ys = points.map(p => p.y);
   const west = Math.min(...xs), east = Math.max(...xs);
   const north = Math.min(...ys), south = Math.max(...ys);
   const scale = Math.min(
-    Math.max(100, roomX * 0.66) / (east - west || 1e-12),
-    Math.max(48, Math.min(roomY * 0.56, roomY - 190)) / (south - north || 1e-12)
+    Math.max(100, spanX) / (east - west || 1e-12),
+    Math.max(48, spanY) / (south - north || 1e-12)
   );
   const zoom = points.length === 0 ? 12 : scale > 1e12 ? 15 :
     Math.min(19, Math.max(1, Math.log2(scale / 256)));
@@ -25,7 +29,7 @@ export function fit(points: ReturnType<typeof route>, width: number, height: num
   const middle = points.length ? { x: (west + east) / 2, y: (north + south) / 2 } :
     project({ lat: 10.782, lng: 106.7 });
   return {
-    center: unproject(middle.x - (left / 2 - (mobile ? 0 : 16)) / pixels,
+    center: unproject(middle.x - ((left - right) / 2 - (mobile ? 0 : 16)) / pixels,
       middle.y - (top / 2 + (mobile && roomY < 460 ? 16 : 0)) / pixels),
     zoom,
   };
