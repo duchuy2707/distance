@@ -35,7 +35,9 @@ type Pixel = { x: number; y: number };
 
 // Locate labels by length along the road, since a straight midpoint can fall
 // in the middle of a block or a river. Pixel lengths share the same zoom scale.
-function legLabels(path: Pixel[], via: NonNullable<Road["via"]>, start: Pixel, end: Pixel, corner: Pixel, middle: Pixel) {
+function legLabels(path: Pixel[], via: NonNullable<Road["via"]>, start: Pixel, end: Pixel,
+  corner: Pixel, middle: Pixel | null, width: number, aboveA: boolean, aboveB: boolean) {
+  const compact = width <= 740, narrow = width <= 365;
   const lengths = [0];
   for (let i = 1; i < path.length; i++) {
     lengths.push(lengths[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
@@ -44,7 +46,9 @@ function legLabels(path: Pixel[], via: NonNullable<Road["via"]>, start: Pixel, e
   const split = total * via.first / (via.first + via.second);
   const labels: (Pixel & { text: string })[] = [];
   for (const [from, to, meters] of [[0, split, via.first], [split, total, via.second]]) {
-    for (const fraction of [0.5, 0.35, 0.65]) {
+    const text = distanceLabel(meters);
+    const halfWidth = narrow ? 5 + text.length * 2.9 : compact ? 7 + text.length * 3.3 : 11 + text.length * 4;
+    for (const fraction of [0.5, 0.4, 0.6, 0.3, 0.7, 0.45, 0.55, 0.65, 0.35, 0.25, 0.75]) {
       const target = from + fraction * (to - from);
       const i = lengths.findIndex(n => n >= target);
       if (i < 1) continue;
@@ -53,9 +57,16 @@ function legLabels(path: Pixel[], via: NonNullable<Road["via"]>, start: Pixel, e
       const y = path[i - 1].y + t * (path[i].y - path[i - 1].y);
       const clear = (other: Pixel, w: number, h: number) =>
         Math.abs(x - other.x) > w || Math.abs(y - other.y) > h;
-      if (clear(start, 140, 110) && clear(end, 140, 110) && clear(corner, 60, 35) &&
-        clear(middle, 110, 45) && labels.every(other => clear(other, 95, 40))) {
-        labels.push({ x, y, text: distanceLabel(meters) });
+      const clearPin = (p: Pixel, above: boolean) => {
+        const height = narrow ? 38 : compact ? 48 : 60;
+        const nameY = p.y + (above ? -height - 21 : 24);
+        return clear({ x: p.x, y: p.y - height / 2 }, halfWidth + height * 0.4, height / 2 + 12) &&
+          clear({ x: p.x, y: nameY }, halfWidth + (compact ? 62 : 98), compact ? 25 : 33);
+      };
+      if (clearPin(start, aboveA) && clearPin(end, aboveB) && clear(corner, halfWidth + 15, narrow ? 21 : compact ? 25 : 32) &&
+        (!middle || clear(middle, halfWidth + (compact ? 46 : 68), compact ? 30 : 43)) &&
+        labels.every(other => clear(other, halfWidth + 45, 37))) {
+        labels.push({ x, y, text });
         break;
       }
     }
@@ -168,8 +179,12 @@ export default function MapView({ pair, result, road, panel, onClick, expanded, 
   const showCorner = corner && start && end && [start, end].every(p => Math.hypot(p.x - corner.x, p.y - corner.y) > 36);
   const showDistance = result && separation > 145 &&
     (!showCorner || Math.abs(corner.x - middle.x) > 82 || Math.abs(corner.y - middle.y) > 38);
-  const labels = showCorner && road?.via && separation > 280
-    ? legLabels(roadPixels, road.via, start, end, corner, middle) : [];
+  const compact = !!view && view.width <= 740;
+  const above = (p?: Pixel, other?: Pixel) => !!p && !!other && p.y > 105 && p.y < other.y - 20 &&
+    !(showCorner && compact && Math.abs(p.x - corner.x) < 78 && Math.abs(p.y - 69 - corner.y) < 30);
+  const aboveA = above(start, end), aboveB = above(end, start);
+  const labels = view && showCorner && road?.via
+    ? legLabels(roadPixels, road.via, start, end, corner, showDistance ? middle : null, view.width, aboveA, aboveB) : [];
 
   return <>
     <div ref={root} className="basemap" aria-label="Bản đồ đo khoảng cách" role="region" />
@@ -192,11 +207,11 @@ export default function MapView({ pair, result, road, panel, onClick, expanded, 
         <polyline points={line} fill="none" stroke="#215bfa" strokeDasharray="10 9" strokeLinecap="round" strokeWidth={4} />
       </svg>}
       {pair[0] && start && <div className="anchor" style={{ left: start.x, top: start.y }}>
-        <Pin label={pair[0].name} above={end && start.y > 105 && start.y < end.y - 20} />
+        <Pin label={pair[0].name} above={aboveA} />
       </div>}
       {pair[1] && end && (!pair[0] || separation > 46) &&
         <div className="anchor" style={{ left: end.x, top: end.y }}>
-          <Pin end label={pair[1].name} above={start && end.y > 105 && end.y < start.y - 20} />
+          <Pin end label={pair[1].name} above={aboveB} />
         </div>}
       {showCorner && <span className="corner-label" style={{ left: corner.x, top: corner.y }}>C</span>}
       {labels.map((p, i) => <span key={i} className="leg-label" style={{ left: p.x, top: p.y }}>{p.text}</span>)}

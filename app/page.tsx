@@ -6,7 +6,7 @@ import { ArrowDownUp, CarFront, CircleHelp, MousePointerClick, RotateCcw, Share2
 import { motion, MotionConfig } from "motion/react";
 import { decodePair, distance, distanceLabel, encodePair, format, type Pair, type Place, type Point } from "../lib/geo";
 import { findRoad, type Road } from "../lib/road";
-import { places } from "../lib/places";
+import { defaultPair } from "../lib/places";
 import { inCity } from "../lib/city";
 import PlaceInput from "./PlaceInput";
 import MapView from "./Map";
@@ -58,7 +58,7 @@ function useRoad(pair: Pair) {
 }
 
 export default function Home() {
-  const [pair, setPair] = useState<Pair>([places[0], places[1]]);
+  const [pair, setPair] = useState<Pair>(defaultPair);
   const [pick, setPick] = useState<0 | 1 | null>(null);
   const [candidate, setCandidate] = useState<Point | null>(null);
   const [expanded, setExpanded] = useState(false);

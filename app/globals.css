@@ -163,6 +163,7 @@ h1 { font-weight: 800; letter-spacing: -1.1px; font-size: 25px; }
   .road-summary { margin-top: 9px; height: 52px; font-size: 12px; gap: 2px; }
   .road-summary > div + div { font-size: 11px; }
   .road-summary span { gap: 4px; }
+  .leg-label { font-size: 11px; padding: 2px 6px; }
   .result p { font-size: 11px; }
   .number { font-size: 30px; margin-top: 1px; }
   .number span { font-size: 16px; }
@@ -204,6 +205,14 @@ h1 { font-weight: 800; letter-spacing: -1.1px; font-size: 25px; }
   .panel { max-height: calc(100dvh - 24px); overflow-y: auto; }
   .hint { left: auto; right: 60px; transform: none; }
   .hint:not(.choosing) { display: none; }
+}
+@media (max-width: 365px) {
+  .pin svg { width: 30px; height: 38px; }
+  .pin span { max-width: 28vw; }
+  .leg-label { font-size: 10px; padding: 2px 4px; }
+  .corner-label { width: 21px; height: 21px; font-size: 10px; }
+  .bubble { font-size: 11px; padding: 5px 7px; }
+  .bubble svg { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

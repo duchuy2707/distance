@@ -14,7 +14,7 @@ type Reply = {
   routes: {
     geometry: { coordinates: Coordinate[] };
     distance: number;
-    legs: { distance: number }[];
+    legs: { distance: number; annotation?: { distance: number[] } }[];
   }[];
 };
 
@@ -36,6 +36,36 @@ function point([lng, lat]: Coordinate) {
   return { lat, lng };
 }
 
+// A direct route can already have the desired corner. Split only at a real
+// bend, using OSRM's per-edge lengths rather than the two straight chords.
+function roadTurn(path: Point[], meters: number, edges?: number[]): Road["via"] {
+  if (!edges || edges.length !== path.length - 1) return;
+  const a = path[0], b = path.at(-1)!;
+  const ab = distance(a, b);
+  const total = edges.reduce((sum, d) => sum + d, 0);
+  if (!(total > 0) || meters > 2.6 * ab) return;
+  let best: Road["via"];
+  let score = Infinity, covered = 0;
+  for (let i = 1; i < path.length - 1; i++) {
+    covered += edges[i - 1];
+    const c = path[i];
+    const ac = distance(a, c), cb = distance(c, b);
+    if (Math.min(ac, cb) < Math.max(15, ab * 0.1)) continue;
+    const angleError = Math.abs(ac * ac + cb * cb - ab * ab) / (2 * ac * cb);
+    if (angleError > Math.sin(Math.PI / 8)) continue;
+    const before = distance(path[i - 1], c), after = distance(c, path[i + 1]);
+    if (!before || !after) continue;
+    const across = distance(path[i - 1], path[i + 1]);
+    const turnError = Math.abs(before * before + after * after - across * across) / (2 * before * after);
+    if (turnError > Math.SQRT1_2 || turnError + angleError >= score || !inCity(c)) continue;
+    const first = meters * covered / total;
+    if (first <= 0 || first >= meters) continue;
+    score = turnError + angleError;
+    best = { point: c, first, second: meters - first };
+  }
+  return best;
+}
+
 function parseRoad(data: Reply, through: boolean): Road | null {
   if (data.code === "NoSegment" || data.code === "NoRoute") return null;
   if (data.code !== "Ok") throw Error("Routing unavailable");
@@ -43,7 +73,10 @@ function parseRoad(data: Reply, through: boolean): Road | null {
   const path = route.geometry.coordinates.map(point);
   if (path.length < 2 || !(route.distance > 0)) return null;
   const road: Road = { path, meters: route.distance };
-  if (!through) return road;
+  if (!through) {
+    road.via = roadTurn(path, road.meters, route.legs?.[0]?.annotation?.distance);
+    return road;
+  }
 
   const [a, c, b] = data.waypoints.map(w => point(w.location));
   const first = route.legs[0].distance, second = route.legs[1].distance;
@@ -66,7 +99,8 @@ async function request(points: Point[], radius: number, signal: AbortSignal) {
   const coords = points.map(p => p.lng.toFixed(6) + "," + p.lat.toFixed(6)).join(";");
   const radiuses = points.map((_, i) => i === 1 && points.length === 3 ? radius : 300).join(";");
   const url = endpoint.replace(/\/$/, "") + "/" + coords +
-    "?overview=full&geometries=geojson&continue_straight=true&radiuses=" + radiuses;
+    "?overview=full&geometries=geojson&continue_straight=true&radiuses=" + radiuses +
+    (points.length === 2 ? "&annotations=distance" : "");
   const response = await fetch(url, { signal });
   if (!response.ok && response.status !== 400) throw Error("Routing unavailable");
   return parseRoad(await response.json(), points.length === 3);
@@ -82,14 +116,24 @@ export async function findRoad(a: Point, b: Point, signal: AbortSignal): Promise
   if (cached) return cached;
   const radius = Math.min(400, Math.round(direct * 0.12));
   const choices = direct >= 100 ? corners(a, b).filter(inCity).map(c => [a, c, b]) : [];
-  // When neither corner is reachable, show the real A–B route without inventing C.
-  for (const points of [...choices, [a, b]]) {
-    const road = await request(points, radius, signal);
-    if (road) {
-      if (cache.size >= 16) cache.delete(cache.keys().next().value!);
-      cache.set(key, road);
-      return road;
+  // Short city trips often have a single right turn already. Avoid extra
+  // requests and detours when the regular route gives us both legs.
+  const attempts = direct < 1000 ? [[a, b], ...choices] : [...choices, [a, b]];
+  let result: Road | null = null;
+  for (const points of attempts) {
+    try {
+      const road = await request(points, radius, signal);
+      if (!road) continue;
+      result = road;
+      if (road.via) break;
+    } catch (error) {
+      if (!result || signal.aborted) throw error;
+      break;
     }
   }
-  return null;
+  if (result) {
+    if (cache.size >= 16) cache.delete(cache.keys().next().value!);
+    cache.set(key, result);
+  }
+  return result;
 }

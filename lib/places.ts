@@ -2,6 +2,12 @@ import { validPoint, type Place } from "./geo";
 import { cityBox, inCity } from "./city";
 
 const city = "TP. Hồ Chí Minh";
+// Street-side locations on Hai Bà Trưng and Lê Duẩn, not the building centroids.
+export const defaultPair: [Place, Place] = [
+  { name: "Bệnh viện Nhi đồng 2", address: "Hai Bà Trưng, " + city, lat: 10.7798555, lng: 106.701527 },
+  { name: "Dinh Độc Lập", address: "Lê Duẩn, " + city, lat: 10.778308, lng: 106.6965283 },
+];
+
 export const places: Place[] = [
   { name: "Chợ Bến Thành", address: "Quận 1, " + city, lat: 10.77255, lng: 106.69806 },
   { name: "Landmark 81", address: "Bình Thạnh, " + city, lat: 10.7951, lng: 106.72185 },
@@ -11,6 +17,7 @@ export const places: Place[] = [
   { name: "Vũng Tàu", address: city, lat: 10.346, lng: 107.0843 },
   { name: "Côn Đảo", address: city, lat: 8.687, lng: 106.608 },
   { name: city, address: "Việt Nam", lat: 10.7769, lng: 106.7009 },
+  ...defaultPair,
 ].filter(inCity);
 
 export function normalize(text: string) {

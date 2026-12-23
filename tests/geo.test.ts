@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { arc, decodePair, distance, encodePair, format, project, unproject } from "../lib/geo";
 import { corners, findRoad } from "../lib/road";
-import { coordinates, normalize, places, search } from "../lib/places";
+import { coordinates, defaultPair, normalize, places, search } from "../lib/places";
 import { cityBox, cityRing, inCity } from "../lib/city";
 import { fit, screen } from "../lib/frame";
 
@@ -33,6 +33,28 @@ test("both potential corners give a right angle, including for aligned pins", ()
   }
 });
 
+test("default trip splits the existing 775 m route at the real turn on Lê Duẩn", async t => {
+  const [a, b] = defaultPair;
+  assert.deepEqual([a.name, b.name], ["Bệnh viện Nhi đồng 2", "Dinh Độc Lập"]);
+  assert.equal(Math.round(distance(a, b)), 572);
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(new URL(url).searchParams.get("annotations"), "distance");
+    return Response.json({ code: "Ok", routes: [{
+      distance: 775.3,
+      legs: [{ distance: 775.3, annotation: { distance: [141.33, 141.75, 492.22] } }],
+      geometry: { coordinates: [[106.701492, 10.779817], [106.700532, 10.780672],
+        [106.699573, 10.781534], [106.696578, 10.778263]] },
+    }] });
+  });
+  const road = await findRoad(a, b, new AbortController().signal);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.ok(road?.via);
+  assert.deepEqual(road.via.point, { lng: 106.699573, lat: 10.781534 });
+  assert.equal(Math.round(road.via.first), 283);
+  assert.equal(Math.round(road.via.second), 492);
+  assert.equal(road.via.first + road.via.second, road.meters);
+});
+
 test("OSRM route keeps street bends, snapped C and both driving distances", async t => {
   const [a, b] = places;
   const coords = [[106.698495, 10.772808], [106.721819, 10.772623], [106.721722, 10.795239]];
@@ -57,7 +79,8 @@ test("unreachable corners fall back to actual A–B geometry without a fake corn
   const [b, a] = places;
   const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
     if (new URL(url).pathname.split(";").length === 3) return Response.json({ code: "NoSegment" }, { status: 400 });
-    return Response.json({ code: "Ok", routes: [{ distance: 4800, geometry: {
+    return Response.json({ code: "Ok", routes: [{ distance: 4800,
+      legs: [{ annotation: { distance: [2000, 2800] } }], geometry: {
       coordinates: [[a.lng, a.lat], [106.71, 10.78], [b.lng, b.lat]] } }] });
   });
   const road = await findRoad(a, b, new AbortController().signal);
