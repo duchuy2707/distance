@@ -27,14 +27,6 @@ export function wrap(lng: number) {
   return lng - 360 * Math.floor((lng + 180) / 360);
 }
 
-// Follow A's parallel to B's longitude, then B's meridian to B.
-// A parallel is generally not a great circle, so measure its own arc.
-export function perpendicularLegs(a: Point, b: Point) {
-  const horizontal = radius * Math.cos(a.lat * rad) * Math.abs(wrap(b.lng - a.lng)) * rad;
-  const vertical = radius * Math.abs(b.lat - a.lat) * rad;
-  return { horizontal, vertical };
-}
-
 export function distanceLabel(meters: number) {
   const { number, unit } = format(meters);
   return number + " " + unit;

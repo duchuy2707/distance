@@ -82,23 +82,25 @@ h1 { font-weight: 800; letter-spacing: -1.1px; font-size: 25px; }
 .number span { font-size: 21px; font-weight: 650; letter-spacing: -.6px; margin-left: 1px; }
 .flight { position: absolute; right: -4px; top: 0; }
 .flight svg:last-child { width: 58px; height: 58px; position: absolute; right: 8px; top: 2px; transform: rotate(6deg); }
-.legs {
-  position: relative; display: flex; justify-content: space-between; align-items: center;
-  margin-top: 16px; height: 46px; border-top: 1px solid #c8dcf6;
-  color: #4a5e83; font-size: 12px; font-weight: 550;
+.road-summary {
+  position: relative; display: grid; align-content: center; gap: 5px;
+  margin-top: 13px; height: 68px; border-top: 1px solid #c8dcf6;
+  color: #006b64; font-size: 14px; font-weight: 650;
 }
-.legs span { display: flex; gap: 5px; align-items: center; white-space: nowrap; }
-.legs svg, .right-angle { color: var(--teal); }
-.legs strong { color: #006b64; font-weight: 750; }
-.right-angle text { font-size: 13px; font-weight: 800; }
-.leg-label, .corner-label {
-  position: absolute; transform: translate(-50%, -50%); border-radius: 18px;
-  box-shadow: var(--shadow); white-space: nowrap; font-size: 13px; font-weight: 750;
+.road-summary > div, .road-summary span { display: flex; align-items: center; gap: 6px; }
+.road-summary > div { justify-content: space-between; }
+.road-summary > div + div { color: #4a5e83; font-size: 12px; font-weight: 550; }
+.road-summary strong { color: #006b64; font-weight: 750; }
+.road-summary button { color: #154de7; text-decoration: underline; padding: 5px; }
+.leg-label {
+  position: absolute; transform: translate(-50%, -50%); border-radius: 18px; box-shadow: var(--shadow);
+  white-space: nowrap; font-size: 13px; font-weight: 750;
+  background: white; color: #006b64; padding: 4px 10px; border: 1px solid var(--teal);
 }
-.leg-label { background: white; color: #006b64; padding: 4px 10px; border: 1px solid var(--teal); }
 .corner-label {
-  display: grid; place-items: center; width: 23px; height: 23px;
-  color: white; background: var(--teal); border: 2px solid white; font-size: 11px;
+  position: absolute; transform: translate(-50%, -50%); border-radius: 50%; box-shadow: var(--shadow);
+  display: grid; place-items: center; width: 26px; height: 26px;
+  color: white; background: var(--teal); border: 2px solid white; font-size: 12px; font-weight: 800;
 }
 .actions { margin-top: 18px; }
 .share, .reset { height: 48px; font-size: 15px; font-weight: 700; border-radius: 13px; }
@@ -158,14 +160,14 @@ h1 { font-weight: 800; letter-spacing: -1.1px; font-size: 25px; }
   .control { width: 39px; height: 39px; }
   .control svg { width: 18px; }
   .result { padding: 11px 13px 0; }
-  .legs { margin-top: 11px; height: 36px; font-size: 11px; }
-  .legs span { gap: 3px; }
-  .leg-label { font-size: 11px; padding: 3px 7px; }
+  .road-summary { margin-top: 9px; height: 52px; font-size: 12px; gap: 2px; }
+  .road-summary > div + div { font-size: 11px; }
+  .road-summary span { gap: 4px; }
   .result p { font-size: 11px; }
   .number { font-size: 30px; margin-top: 1px; }
   .number span { font-size: 16px; }
   .flight { display: none; }
-  .actions { position: absolute; margin: 0; bottom: 68px; right: 28px; gap: 7px; }
+  .actions { position: absolute; margin: 0; bottom: 84px; right: 28px; gap: 7px; }
   .share, .reset { width: 38px; height: 38px; border-radius: 11px; }
   .share { font-size: 0; gap: 0; }
   .reset { background: white; }
@@ -177,7 +179,8 @@ h1 { font-weight: 800; letter-spacing: -1.1px; font-size: 25px; }
   .expand { top: auto; bottom: 180px; }
   .tools { bottom: 43px; gap: 8px; }
   .pin svg { width: 38px; height: 48px; }
-  .pin span { font-size: 11px; padding: 5px 8px; max-width: 31vw; }
+  .pin span { font-size: 11px; padding: 5px 8px; max-width: 31vw; top: calc(100% + 13px); }
+  .pin span.above { top: auto; }
   .bubble { font-size: 12px; padding: 6px 10px; gap: 5px; }
   .bubble svg { width: 14px; }
   .hint:not(.choosing) { display: none; }
@@ -187,8 +190,9 @@ h1 { font-weight: 800; letter-spacing: -1.1px; font-size: 25px; }
   .hint:not(.choosing) { display: none; }
 }
 @media (max-width: 365px), (max-width: 650px) and (max-height: 480px) {
-  .legs { font-size: 10px; }
-  .legs svg { width: 12px; }
+  .road-summary, .road-summary > div + div { font-size: 10px; }
+  .road-summary svg { width: 12px; }
+  .credit { font-size: 10px; }
   .actions { right: 23px; gap: 4px; }
   .result { padding-left: 9px; }
   .number { font-size: 24px; margin-top: 5px; }

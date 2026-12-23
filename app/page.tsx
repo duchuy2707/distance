@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ConfigProvider, Modal, message } from "antd";
-import { ArrowDownUp, CircleHelp, MoveHorizontal, MoveVertical, MousePointerClick, RotateCcw, Share2, X } from "lucide-react";
+import { ArrowDownUp, CarFront, CircleHelp, MousePointerClick, RotateCcw, Share2, X } from "lucide-react";
 import { motion, MotionConfig } from "motion/react";
-import { decodePair, distance, distanceLabel, encodePair, format, perpendicularLegs, type Pair, type Place, type Point } from "../lib/geo";
+import { decodePair, distance, distanceLabel, encodePair, format, type Pair, type Place, type Point } from "../lib/geo";
+import { findRoad, type Road } from "../lib/road";
 import { places } from "../lib/places";
 import { inCity } from "../lib/city";
 import PlaceInput from "./PlaceInput";
@@ -30,6 +31,32 @@ function Flight() {
   </div>;
 }
 
+function useRoad(pair: Pair) {
+  const [attempt, setAttempt] = useState(0);
+  const [reply, setReply] = useState<{ pair: Pair; attempt: number; road: Road | null; error?: boolean }>();
+  useEffect(() => {
+    const [a, b] = pair;
+    if (!a || !b || !distance(a, b)) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+      try {
+        const road = await findRoad(a, b, signal);
+        if (!controller.signal.aborted) setReply({ pair, attempt, road });
+      } catch {
+        if (!controller.signal.aborted) setReply({ pair, attempt, road: null, error: true });
+      }
+    }, 350);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [pair, attempt]);
+  const current = reply?.pair === pair && reply.attempt === attempt ? reply : null;
+  const [a, b] = pair;
+  const status = !a || !b ? "Chọn đủ hai điểm" : !distance(a, b) ? "Hai điểm trùng nhau" :
+    !current ? "Đang tìm đường ô tô…" : current.error ? "Chưa tải được tuyến" :
+      !current.road ? "Không tìm thấy tuyến ô tô" : "";
+  return { road: current?.road, status, retry: current?.error ? () => setAttempt(n => n + 1) : null };
+}
+
 export default function Home() {
   const [pair, setPair] = useState<Pair>([places[0], places[1]]);
   const [pick, setPick] = useState<0 | 1 | null>(null);
@@ -41,11 +68,7 @@ export default function Home() {
   const [a, b] = pair;
   const result = a && b ? format(distance(a, b)) : null;
   const resultText = result ? result.number + " " + result.unit : "";
-  const lengths = a && b ? perpendicularLegs(a, b) : null;
-  const legs = lengths && {
-    horizontal: distanceLabel(lengths.horizontal),
-    vertical: distanceLabel(lengths.vertical),
-  };
+  const { road, status, retry } = useRoad(pair);
 
   useEffect(() => {
     const load = () => {
@@ -115,7 +138,7 @@ export default function Home() {
     <MotionConfig reducedMotion="user">
       {context}
       <main className="relative h-dvh w-full overflow-hidden">
-        <MapView pair={pair} result={resultText} legs={legs} panel={panel} expanded={expanded}
+        <MapView pair={pair} result={resultText} road={road} panel={panel} expanded={expanded}
           onExpand={() => setExpanded(!expanded)}
           onClick={point => {
             if (!inCity(point)) {
@@ -146,9 +169,16 @@ export default function Home() {
             <p className="relative">Khoảng cách đường chim bay</p>
             <motion.div key={resultText} className="number relative" initial={{ y: 5, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}>{result?.number ?? "—"} <span>{result?.unit || "km"}</span></motion.div>
-            <div className="legs" aria-label="Hai cạnh vuông góc">
-              <span><MoveHorizontal size={16} />Ngang <strong>{legs?.horizontal ?? "—"}</strong></span>
-              <span><MoveVertical size={16} />Dọc <strong>{legs?.vertical ?? "—"}</strong></span>
+            <div className="road-summary">
+              <div>
+                <span><CarFront size={17} />{road ? (road.via ? "Ô tô qua C" : "Ô tô từ A đến B") : status}</span>
+                {road && <strong>{distanceLabel(road.meters)}</strong>}
+                {retry && <button onClick={retry}>Thử lại</button>}
+              </div>
+              {road?.via && <div>
+                <span>A → C <strong>{distanceLabel(road.via.first)}</strong></span>
+                <span>C → B <strong>{distanceLabel(road.via.second)}</strong></span>
+              </div>}
             </div>
           </div>
           <div className="actions flex gap-3">
@@ -172,8 +202,9 @@ export default function Home() {
             <p>Chỉ chọn điểm trong địa giới TP.HCM hiện hành, gồm cả Bình Dương và Bà Rịa – Vũng Tàu cũ. Vùng ngoài thành phố được làm mờ.</p>
             <p>Nhập tên địa điểm và chọn một gợi ý cho mỗi ô. Bạn cũng có thể nhập tọa độ theo dạng vĩ độ, kinh độ hoặc nhấn trực tiếp trên bản đồ.</p>
             <p>Đường nối hai điểm A và B thể hiện khoảng cách ngắn nhất trên bề mặt Trái Đất theo mô hình hình cầu. Quãng đường đi thực tế có thể dài hơn.</p>
-            <p>Hai cạnh xanh ngọc minh họa góc vuông tại C. Từ A, đi ngang theo vĩ tuyến đến C rồi đi dọc theo kinh tuyến đến B. Đây là hình minh họa, không phải lộ trình giao thông.</p>
-            <p>Với hai điểm gần nhau, có thể dùng định lý Pythagore để ước tính độ dài AB. Ứng dụng tính AB trực tiếp theo độ cong Trái Đất.</p>
+            <p>Nét đứt xanh dương là đường chim bay. Đường xanh ngọc là tuyến ô tô ước tính giữa các vị trí trên đường gần hai ghim. Ứng dụng gửi tọa độ đến OSRM để tìm đường.</p>
+            <p>Ứng dụng ưu tiên điểm trung gian C sao cho góc ACB gần 90°. Đường phố có thể uốn cong, rẽ nhiều lần hoặc đi qua tỉnh khác. Tuyến qua C có thể dài hơn tuyến nhanh nhất.</p>
+            <p>Nếu không có điểm C phù hợp, bản đồ chỉ hiện tuyến ô tô A → B nếu tìm được. Độ dài hai chặng theo đường phố không dùng để tính đường chim bay bằng định lý Pythagore.</p>
             <p>Nhấn Chia sẻ để sao chép liên kết chứa tên và tọa độ của cả hai điểm.</p>
             <p className="text-xs">Tìm kiếm qua Photon · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors</p>
           </div>

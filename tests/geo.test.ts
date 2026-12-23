@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arc, decodePair, distance, encodePair, format, perpendicularLegs, project, unproject } from "../lib/geo";
+import { arc, decodePair, distance, encodePair, format, project, unproject } from "../lib/geo";
+import { corners, findRoad } from "../lib/road";
 import { coordinates, normalize, places, search } from "../lib/places";
 import { cityBox, cityRing, inCity } from "../lib/city";
 import { fit, screen } from "../lib/frame";
@@ -22,27 +23,56 @@ test("a route crossing the antimeridian uses the short arc", () => {
   assert.ok(line[Math.floor(line.length / 2)].y < line[0].y);
 });
 
-test("the horizontal leg follows the starting latitude and the vertical leg follows a meridian", () => {
-  const a = { lat: 60, lng: 179 }, b = { lat: 61, lng: -179 };
-  const { horizontal, vertical } = perpendicularLegs(a, b);
-  // Two degrees of longitude at 60 degrees span one degree at the equator.
-  assert.ok(Math.abs(horizontal - 111195) < 1);
-  assert.ok(Math.abs(vertical - 111195) < 1);
-  assert.ok(perpendicularLegs(b, a).horizontal < horizontal);
-  assert.equal(perpendicularLegs(b, a).vertical, vertical);
-});
-
-test("aligned or identical places have zero-length legs", () => {
-  const a = { lat: 10, lng: 106 };
-  assert.deepEqual(perpendicularLegs(a, a), { horizontal: 0, vertical: 0 });
-  assert.equal(perpendicularLegs(a, { lat: 10, lng: 105 }).vertical, 0);
-  assert.equal(perpendicularLegs(a, { lat: 11, lng: 106 }).horizontal, 0);
-});
-
-test("the local right triangle approximates the direct distance", () => {
+test("both potential corners give a right angle, including for aligned pins", () => {
   const [a, b] = places;
-  const { horizontal, vertical } = perpendicularLegs(a, b);
-  assert.ok(Math.abs(Math.hypot(horizontal, vertical) - distance(a, b)) < 1);
+  for (const end of [b, { ...b, lat: a.lat }, { ...b, lng: a.lng }]) {
+    for (const c of corners(a, end)) {
+      assert.ok(Math.min(distance(a, c), distance(c, end)) > 100);
+      assert.ok(Math.abs(Math.hypot(distance(a, c), distance(c, end)) - distance(a, end)) < 1);
+    }
+  }
+});
+
+test("OSRM route keeps street bends, snapped C and both driving distances", async t => {
+  const [a, b] = places;
+  const coords = [[106.698495, 10.772808], [106.721819, 10.772623], [106.721722, 10.795239]];
+  const bend = [106.71, 10.77];
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.ok(url.includes("106.698060,10.772550;106.721850,10.772550;106.721850,10.795100"));
+    assert.ok(url.includes("geometries=geojson"));
+    return Response.json({ code: "Ok", waypoints: coords.map(location => ({ location })),
+      routes: [{ geometry: { coordinates: [coords[0], bend, ...coords.slice(1)] },
+        distance: 7121.9, legs: [{ distance: 3715.1 }, { distance: 3406.8 }] }] });
+  });
+  const signal = new AbortController().signal;
+  const road = await findRoad(a, b, signal);
+  assert.deepEqual(road?.path[1], { lat: bend[1], lng: bend[0] });
+  assert.deepEqual(road?.via, { point: { lat: coords[1][1], lng: coords[1][0] }, first: 3715.1, second: 3406.8 });
+  assert.equal(road?.meters, 7121.9);
+  assert.equal(await findRoad(a, b, signal), road);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("unreachable corners fall back to actual A–B geometry without a fake corner", async t => {
+  const [b, a] = places;
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (new URL(url).pathname.split(";").length === 3) return Response.json({ code: "NoSegment" }, { status: 400 });
+    return Response.json({ code: "Ok", routes: [{ distance: 4800, geometry: {
+      coordinates: [[a.lng, a.lat], [106.71, 10.78], [b.lng, b.lat]] } }] });
+  });
+  const road = await findRoad(a, b, new AbortController().signal);
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(road?.meters, 4800);
+  assert.equal(road?.via, undefined);
+});
+
+test("no route does not substitute straight lines and identical pins skip routing", async t => {
+  const a = places[0], b = { ...a, lat: a.lat + 0.0005 };
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ code: "NoRoute" }, { status: 400 }));
+  const signal = new AbortController().signal;
+  assert.equal(await findRoad(a, a, signal), null);
+  assert.equal(await findRoad(a, b, signal), null);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("coordinates and unaccented place names", () => {

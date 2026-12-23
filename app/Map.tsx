@@ -2,14 +2,15 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } 
 import { Crosshair, Maximize, Minimize, Minus, Plus, Ruler } from "lucide-react";
 import type { Map as LeafletMap } from "leaflet";
 import { fit, route, screen, type View } from "../lib/frame";
-import type { Pair, Point } from "../lib/geo";
+import { distanceLabel, project, type Pair, type Point } from "../lib/geo";
+import type { Road } from "../lib/road";
 import { cityBox, cityRing, inCity } from "../lib/city";
 
 const [west, south, east, north] = cityBox;
 
 type Props = {
   pair: Pair;
-  legs: { horizontal: string; vertical: string } | null;
+  road?: Road | null;
   panel: RefObject<HTMLElement | null>;
   result: string;
   expanded: boolean;
@@ -32,57 +33,51 @@ function Pin({ end = false, label, above }: { end?: boolean; label: string; abov
 
 type Pixel = { x: number; y: number };
 
-function RightAngle({ start, end, legs }: {
-  start: Pixel;
-  end: Pixel;
-  legs: NonNullable<Props["legs"]>;
-}) {
-  // Use the same projected world copy as the blue arc when crossing ±180°.
-  const width = Math.abs(end.x - start.x);
-  const height = Math.abs(end.y - start.y);
-  if (width < 1 || height < 1) return null;
-  const dx = Math.sign(start.x - end.x);
-  const dy = Math.sign(end.y - start.y);
-  const path = `M ${start.x} ${start.y} H ${end.x} V ${end.y}`;
-  const size = Math.min(19, width / 4, height / 4);
-  const showCorner = size >= 7;
-  return <>
-    <svg className="right-angle absolute inset-0 size-full" aria-hidden="true">
-      <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-        <path d={path} stroke="white" strokeWidth="7" />
-        <path d={path} stroke="currentColor" strokeWidth="3" />
-      </g>
-      {showCorner && <g transform={`translate(${end.x} ${start.y})`}>
-        <rect x={dx < 0 ? -size : 0} y={dy < 0 ? -size : 0} width={size} height={size}
-          fill="#ccfbf1" stroke="currentColor" strokeWidth="2.5" />
-        <circle r="5" fill="currentColor" stroke="white" strokeWidth="2" />
-        {width >= 150 && height >= 135 && <text x={dx * 37} y={dy * (width < 205 ? 32 : 16)}
-          textAnchor="middle" dominantBaseline="central" fill="currentColor"
-          stroke="white" strokeWidth="4" paintOrder="stroke">90°</text>}
-      </g>}
-    </svg>
-    {width >= 158 && height >= 100 &&
-      <span className="leg-label" style={{ left: (start.x + end.x) / 2, top: start.y }}>{legs.horizontal}</span>}
-    {height >= 165 && width >= 180 &&
-      <span className="leg-label" style={{ left: end.x, top: (start.y + end.y) / 2 }}>{legs.vertical}</span>}
-    {width >= 65 && height >= 85 &&
-      <span className="corner-label" style={{ left: end.x - dx * 15, top: start.y - dy * 15 }}>C</span>}
-  </>;
+// Locate labels by length along the road, since a straight midpoint can fall
+// in the middle of a block or a river. Pixel lengths share the same zoom scale.
+function legLabels(path: Pixel[], via: NonNullable<Road["via"]>, start: Pixel, end: Pixel, corner: Pixel, middle: Pixel) {
+  const lengths = [0];
+  for (let i = 1; i < path.length; i++) {
+    lengths.push(lengths[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y));
+  }
+  const total = lengths.at(-1)!;
+  const split = total * via.first / (via.first + via.second);
+  const labels: (Pixel & { text: string })[] = [];
+  for (const [from, to, meters] of [[0, split, via.first], [split, total, via.second]]) {
+    for (const fraction of [0.5, 0.35, 0.65]) {
+      const target = from + fraction * (to - from);
+      const i = lengths.findIndex(n => n >= target);
+      if (i < 1) continue;
+      const t = (target - lengths[i - 1]) / (lengths[i] - lengths[i - 1]);
+      const x = path[i - 1].x + t * (path[i].x - path[i - 1].x);
+      const y = path[i - 1].y + t * (path[i].y - path[i - 1].y);
+      const clear = (other: Pixel, w: number, h: number) =>
+        Math.abs(x - other.x) > w || Math.abs(y - other.y) > h;
+      if (clear(start, 140, 110) && clear(end, 140, 110) && clear(corner, 60, 35) &&
+        clear(middle, 110, 45) && labels.every(other => clear(other, 95, 40))) {
+        labels.push({ x, y, text: distanceLabel(meters) });
+        break;
+      }
+    }
+  }
+  return labels;
 }
 
-export default function MapView({ pair, result, legs, panel, onClick, expanded, onExpand }: Props) {
+export default function MapView({ pair, result, road, panel, onClick, expanded, onExpand }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const [view, setView] = useState<View & { width: number; height: number }>();
   const [failure, setFailure] = useState(false);
   const [retry, setRetry] = useState(0);
   const points = useMemo(() => route(pair), [pair]);
+  const street = useMemo(() => road?.path.map(project) ?? [], [road]);
+  const extent = useMemo(() => points.concat(street), [points, street]);
   const click = useEffectEvent(onClick);
 
   function centerMap() {
     const map = mapRef.current;
     if (!map || !root.current || !panel.current) return;
-    const { center, zoom } = fit(points, root.current.clientWidth, root.current.clientHeight,
+    const { center, zoom } = fit(extent, root.current.clientWidth, root.current.clientHeight,
       panel.current.getBoundingClientRect());
     // Allow enough room for long measurements to Côn Đảo, including the panel offset.
     map.setMinZoom(Math.min(8, zoom));
@@ -101,7 +96,7 @@ export default function MapView({ pair, result, legs, panel, onClick, expanded, 
     const only = pair[0] || pair[1];
     if (points.length === 1 && only?.picked) return;
     if (points.length) recenter();
-  }, [points, pair, expanded]);
+  }, [points, pair, expanded, extent]);
   useEffect(() => {
     const container = root.current!;
     let disposed = false;
@@ -167,13 +162,31 @@ export default function MapView({ pair, result, legs, panel, onClick, expanded, 
   const start = pixels[0], end = pixels.at(-1), middle = pixels[Math.floor(pixels.length / 2)];
   const separation = start && end ? Math.hypot(start.x - end.x, start.y - end.y) : 0;
   const line = pixels.map(p => p.x + "," + p.y).join(" ");
+  const roadPixels = view && street.length ? screen(street, view, view.width, view.height) : [];
+  const roadLine = roadPixels.map(p => p.x + "," + p.y).join(" ");
+  const corner = view && road?.via && screen([project(road.via.point)], view, view.width, view.height)[0];
+  const showCorner = corner && start && end && [start, end].every(p => Math.hypot(p.x - corner.x, p.y - corner.y) > 36);
+  const showDistance = result && separation > 145 &&
+    (!showCorner || Math.abs(corner.x - middle.x) > 82 || Math.abs(corner.y - middle.y) > 38);
+  const labels = showCorner && road?.via && separation > 280
+    ? legLabels(roadPixels, road.via, start, end, corner, middle) : [];
 
   return <>
     <div ref={root} className="basemap" aria-label="Bản đồ đo khoảng cách" role="region" />
-    <a className="credit" href="https://www.openstreetmap.org/copyright"
-      target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+    <div className="credit">
+      <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noreferrer">OSRM</a> ·{" "}
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a> ·{" "}
+      <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noreferrer">Sửa bản đồ</a>
+    </div>
     <div className="overlay absolute inset-0 pointer-events-none">
-      {legs && start && end && <RightAngle start={start} end={end} legs={legs} />}
+      {road && roadLine && <svg className="absolute inset-0 size-full" aria-label={"Tuyến ô tô " + distanceLabel(road.meters)}>
+        <g fill="none" strokeLinejoin="round" strokeLinecap="round">
+          <polyline points={roadLine} stroke="white" strokeWidth={9} />
+          <polyline points={roadLine} stroke="var(--teal)" strokeWidth={5} />
+        </g>
+        {[roadPixels[0], roadPixels.at(-1)!].map((p, i) =>
+          <circle key={i} cx={p.x} cy={p.y} r={5} fill="var(--teal)" stroke="white" strokeWidth={2} />)}
+      </svg>}
       {result && separation > 1 && <svg className="absolute inset-0 size-full" aria-hidden="true">
         <polyline points={line} fill="none" stroke="white" strokeWidth={7} strokeLinecap="round" opacity={0.9} />
         <polyline points={line} fill="none" stroke="#215bfa" strokeDasharray="10 9" strokeLinecap="round" strokeWidth={4} />
@@ -185,7 +198,9 @@ export default function MapView({ pair, result, legs, panel, onClick, expanded, 
         <div className="anchor" style={{ left: end.x, top: end.y }}>
           <Pin end label={pair[1].name} above={start && end.y > 105 && end.y < start.y - 20} />
         </div>}
-      {result && separation > 145 && <div className="bubble flex items-center gap-2"
+      {showCorner && <span className="corner-label" style={{ left: corner.x, top: corner.y }}>C</span>}
+      {labels.map((p, i) => <span key={i} className="leg-label" style={{ left: p.x, top: p.y }}>{p.text}</span>)}
+      {showDistance && <div className="bubble flex items-center gap-2"
         style={{ left: middle.x, top: middle.y }}><Ruler size={17} />{result}</div>}
     </div>
     <button className="expand control" onClick={onExpand} aria-label={expanded ? "Hiện bảng đo" : "Mở rộng bản đồ"}
